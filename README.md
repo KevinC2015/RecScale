@@ -114,6 +114,14 @@ Training writes TensorBoard summaries under `exps/` and checkpoints under `ckpts
 tensorboard --logdir exps/ --port 24001 --bind_all
 ```
 
+# References
+
+- [Meta: Generative Recommenders](https://github.com/meta-recsys/generative-recommenders)
+- [Mamba2: Transformers are SSM](https://github.com/state-spaces/mamba)
+- [Looped Transformers](https://proceedings.mlr.press/v202/giannou23a.html)
+
+
+
 # License
 
 This codebase is licensed under the Apache License 2.0, as described in the [LICENSE](LICENSE) file.
