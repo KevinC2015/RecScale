@@ -1,0 +1,60 @@
+# Install with torch already present and build isolation off:
+#
+#   pip install torch>=2.9.0
+#   MAMBA_FORCE_BUILD=TRUE pip install -r requirements.txt --no-build-isolation
+#
+# --no-build-isolation is REQUIRED: mamba-ssm ships as an sdist whose build
+# needs the installed torch (with isolation pip builds it in an empty env and
+# fails). MAMBA_FORCE_BUILD=TRUE is also required unless a prebuilt mamba-ssm
+# wheel exists for your exact torch/CUDA combo: the sdist first tries to
+# download one from GitHub releases and hard-fails on 404 instead of falling
+# back. On a blank machine install torch first (step 1), then everything
+# else (step 2).
+#
+# torch.optim.Muon (train_fn.optimizer = "muon", the shipped configs' default)
+# needs PyTorch 2.9+. fbgemm_gpu must match the torch minor version or its
+# native library fails to load. Known-good pairs (A100, 2026-10):
+#   torch 2.9.x (cu128) <-> fbgemm-gpu 1.4.x   (validated 2026-10-17 with
+#                            mamba-ssm 2.3.2.post1 + causal-conv1d 1.7.0)
+#   torch 2.14.x (cu130) <-> fbgemm-gpu 1.9.x
+#   torch 2.8.x <-> fbgemm-gpu 1.3.0   (no Muon; set optimizer = "adamw")
+# Building causal-conv1d requires nvcc's CUDA major to match torch's CUDA
+# build (SageMaker ships nvcc 12.9 -> use a cu12x torch, e.g.
+#   pip install torch==2.9.1 --index-url https://download.pytorch.org/whl/cu128).
+torch>=2.9.0
+fbgemm_gpu>=1.4.0
+absl-py>=2.0.0
+gin_config>=0.5.0
+numpy>=1.26.0
+pandas>=2.2.0
+protobuf>=4.25.0
+tensorboard>=2.19.0
+
+# Mamba backbone (train_fn.main_module = "Mamba2"): required.
+einops>=0.8.0
+mamba-ssm>=2.3.2
+# apache-tvm-ffi version is a minefield; 0.1.9 is the only step that
+# satisfies every constraint AND imports cleanly:
+#   - PyPI mamba-ssm 2.3.2.post1 requires <=0.1.9 (the local repo clone
+#     allows <=0.1.12 — do not trust pins validated only against an
+#     editable install; a clean pip resolve hits ResolutionImpossible).
+#   - 0.1.12 crashes `import mamba_ssm` on Python 3.12 (AttributeError in
+#     tvm_ffi.registry escapes mamba's ImportError guard).
+tilelang==0.1.8
+apache-tvm-ffi==0.1.9
+
+# Optional: torchrec is used only by generative_recommenders/ops/pytorch/
+# (the kernel library), not by the research training path. Its releases pin
+# specific torch versions, so installing it ungated can force a torch
+# upgrade and break the fbgemm/causal-conv1d pairing. If you need it, match
+# it to torch like fbgemm (torch 2.9 -> torchrec 1.4.x):
+#   pip install 'torchrec==1.4.*'
+
+# Optional perf extra for Mamba2's fused conv kernel. Needs nvcc at build
+# time (on SageMaker: CUDA_HOME=/opt/conda, optionally
+# TORCH_CUDA_ARCH_LIST="8.0" for a faster A100-only build); without it the
+# encoder automatically uses a slower unfused path. Its setup first tries to
+# download a prebuilt wheel keyed to the exact torch/CUDA version and errors
+# out when none exists, so force the local compile:
+#   CAUSAL_CONV1D_FORCE_BUILD=TRUE pip install causal-conv1d \
+#       --no-build-isolation   # validated: 1.7.0
