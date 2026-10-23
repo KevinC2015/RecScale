@@ -116,7 +116,9 @@ def train_fn(
     loss_activation_checkpoint: bool = False,
     item_l2_norm: bool = False,
     temperature: float = 0.05,
-    num_epochs: int = 101,
+    num_epochs: int = 501,
+    early_stop_patience: int = 5,
+    early_stop_metric: str = "ndcg@10",
     learning_rate: float = 1e-3,
     num_warmup_steps: int = 0,
     weight_decay: float = 1e-3,
@@ -178,12 +180,25 @@ def train_fn(
         shuffle=True,
         drop_last=world_size > 1,
     )
+    # Validation loader (second-to-last item targets): drives per-epoch
+    # monitoring and early stopping. RPG-style (facebookresearch/RPG_KDD2025)
+    # leave-two-out protocol.
+    val_data_sampler, val_data_loader = create_data_loader(
+        dataset.val_dataset,
+        batch_size=eval_batch_size,
+        world_size=world_size,
+        rank=rank,
+        shuffle=True,  # needed for partial eval
+        drop_last=world_size > 1,
+    )
+    # Test loader (last item targets): used exactly once, after training,
+    # with the best-validation checkpoint restored.
     eval_data_sampler, eval_data_loader = create_data_loader(
         dataset.eval_dataset,
         batch_size=eval_batch_size,
         world_size=world_size,
         rank=rank,
-        shuffle=True,  # needed for partial eval
+        shuffle=True,
         drop_last=world_size > 1,
     )
 
@@ -371,11 +386,19 @@ def train_fn(
     use_jagged_loss = interaction_module_type == "DotProduct"
     logging.info(f"use_jagged_loss: {use_jagged_loss}")
 
+    # Early-stopping state (validation-driven, RPG-style). The best checkpoint
+    # is restored for the single post-training test evaluation.
+    best_val_score: float = float("-inf")
+    best_epoch: int = -1
+    best_ckpt_path: str = f"./ckpts/{model_desc}_best"
+
     batch_id = batch_id_init
     epoch = start_epoch
     for epoch in range(start_epoch, num_epochs):
         if train_data_sampler is not None:
             train_data_sampler.set_epoch(epoch)
+        if val_data_sampler is not None:
+            val_data_sampler.set_epoch(epoch)
         if eval_data_sampler is not None:
             eval_data_sampler.set_epoch(epoch)
         model.train()
@@ -558,84 +581,96 @@ def train_fn(
         def is_full_eval(epoch: int) -> bool:
             return (epoch % full_eval_every_n) == 0
 
-        # eval per epoch
-        eval_dict_all = None
-        eval_start_time = time.time()
-        model.eval()
-        eval_state = get_eval_state(
-            model=model.module,
-            all_item_ids=dataset.all_item_ids,
-            negatives_sampler=negatives_sampler,
-            top_k_module_fn=lambda item_embeddings, item_ids: get_top_k_module(
-                top_k_method=top_k_method,
+        def run_ranked_eval(
+            data_loader: torch.utils.data.DataLoader,
+            allow_partial: bool,
+        ) -> Dict[str, torch.Tensor]:
+            """Full-corpus ranked eval over a loader; returns metric tensors
+            (one entry per user on this rank)."""
+            eval_dict_all = None
+            eval_state = get_eval_state(
                 model=model.module,
-                item_embeddings=item_embeddings,
-                item_ids=item_ids,
-            ),
-            device=device,
-            float_dtype=torch.bfloat16 if main_module_bf16 else None,
-            rank=rank,
-            world_size=world_size,
-        )
-        for eval_iter, row in enumerate(iter(eval_data_loader)):
-            seq_features, target_ids, target_ratings = movielens_seq_features_from_row(
-                row, device=device, max_output_length=gr_output_length + 1
+                all_item_ids=dataset.all_item_ids,
+                negatives_sampler=negatives_sampler,
+                top_k_module_fn=lambda item_embeddings, item_ids: get_top_k_module(
+                    top_k_method=top_k_method,
+                    model=model.module,
+                    item_embeddings=item_embeddings,
+                    item_ids=item_ids,
+                ),
+                device=device,
+                float_dtype=torch.bfloat16 if main_module_bf16 else None,
+                rank=rank,
+                world_size=world_size,
             )
-            # pyrefly: ignore [bad-specialization]
-            eval_dict = eval_metrics_v2_from_tensors(
-                eval_state,
-                # pyrefly: ignore [bad-argument-count]
-                model.module,
-                seq_features,
-                # pyrefly: ignore [unexpected-keyword]
-                target_ids=target_ids,
-                # pyrefly: ignore [unexpected-keyword]
-                target_ratings=target_ratings,
-                # pyrefly: ignore [unexpected-keyword]
-                user_max_batch_size=eval_user_max_batch_size,
-                # pyrefly: ignore [unexpected-keyword]
-                dtype=torch.bfloat16 if main_module_bf16 else None,
-            )
+            for eval_iter, row in enumerate(iter(data_loader)):
+                seq_features, target_ids, target_ratings = (
+                    movielens_seq_features_from_row(
+                        row, device=device, max_output_length=gr_output_length + 1
+                    )
+                )
+                # pyrefly: ignore [bad-specialization]
+                eval_dict = eval_metrics_v2_from_tensors(
+                    eval_state,
+                    # pyrefly: ignore [bad-argument-count]
+                    model.module,
+                    seq_features,
+                    # pyrefly: ignore [unexpected-keyword]
+                    target_ids=target_ids,
+                    # pyrefly: ignore [unexpected-keyword]
+                    target_ratings=target_ratings,
+                    # pyrefly: ignore [unexpected-keyword]
+                    user_max_batch_size=eval_user_max_batch_size,
+                    # pyrefly: ignore [unexpected-keyword]
+                    dtype=torch.bfloat16 if main_module_bf16 else None,
+                )
 
-            if eval_dict_all is None:
-                eval_dict_all = {}
+                if eval_dict_all is None:
+                    eval_dict_all = {}
+                    # pyrefly: ignore [missing-attribute]
+                    for k, v in eval_dict.items():
+                        eval_dict_all[k] = []
+
                 # pyrefly: ignore [missing-attribute]
                 for k, v in eval_dict.items():
-                    eval_dict_all[k] = []
+                    eval_dict_all[k] = eval_dict_all[k] + [v]
+                del eval_dict
 
-            # pyrefly: ignore [missing-attribute]
-            for k, v in eval_dict.items():
-                eval_dict_all[k] = eval_dict_all[k] + [v]
-            del eval_dict
+                if allow_partial and (eval_iter + 1 >= partial_eval_num_iters):
+                    logging.info(
+                        f"Truncating epoch {epoch} eval to {eval_iter + 1} iters to save cost.."
+                    )
+                    break
 
-            if (eval_iter + 1 >= partial_eval_num_iters) and (not is_full_eval(epoch)):
-                logging.info(
-                    f"Truncating epoch {epoch} eval to {eval_iter + 1} iters to save cost.."
-                )
-                break
+            assert eval_dict_all is not None
+            for k, v in eval_dict_all.items():
+                # pyrefly: ignore [unsupported-operation]
+                eval_dict_all[k] = torch.cat(v, dim=-1)
+            del eval_state
+            return eval_dict_all
 
-        assert eval_dict_all is not None
-        for k, v in eval_dict_all.items():
-            # pyrefly: ignore [unsupported-operation]
-            eval_dict_all[k] = torch.cat(v, dim=-1)
+        # Validation eval per epoch (early-stopping signal). Test data is NOT
+        # touched here; it is evaluated once after training.
+        eval_start_time = time.time()
+        model.eval()
+        val_dict_all = run_ranked_eval(
+            val_data_loader, allow_partial=not is_full_eval(epoch)
+        )
 
-        # pyrefly: ignore [bad-argument-type]
-        ndcg_10 = _avg(eval_dict_all["ndcg@10"], world_size=world_size)
-        # pyrefly: ignore [bad-argument-type]
-        ndcg_50 = _avg(eval_dict_all["ndcg@50"], world_size=world_size)
-        # pyrefly: ignore [bad-argument-type]
-        hr_10 = _avg(eval_dict_all["hr@10"], world_size=world_size)
-        # pyrefly: ignore [bad-argument-type]
-        hr_50 = _avg(eval_dict_all["hr@50"], world_size=world_size)
-        # pyrefly: ignore [bad-argument-type]
-        mrr = _avg(eval_dict_all["mrr"], world_size=world_size)
+        # _avg all-reduces across ranks, so every rank sees the same value and
+        # the early-stop decision below stays in sync under DDP.
+        ndcg_10 = _avg(val_dict_all["ndcg@10"], world_size=world_size)
+        ndcg_50 = _avg(val_dict_all["ndcg@50"], world_size=world_size)
+        hr_10 = _avg(val_dict_all["hr@10"], world_size=world_size)
+        hr_50 = _avg(val_dict_all["hr@50"], world_size=world_size)
+        mrr = _avg(val_dict_all["mrr"], world_size=world_size)
 
         add_to_summary_writer(
             writer,
             batch_id=epoch,
             # pyrefly: ignore [bad-argument-type]
-            metrics=eval_dict_all,
-            prefix="eval_epoch",
+            metrics=val_dict_all,
+            prefix="val_epoch",
             world_size=world_size,
         )
         if full_eval_every_n > 1 and is_full_eval(epoch):
@@ -643,8 +678,8 @@ def train_fn(
                 writer,
                 batch_id=epoch,
                 # pyrefly: ignore [bad-argument-type]
-                metrics=eval_dict_all,
-                prefix="eval_epoch_full",
+                metrics=val_dict_all,
+                prefix="val_epoch_full",
                 world_size=world_size,
             )
         if rank == 0 and epoch > 0 and (epoch % save_ckpt_every_n) == 0:
@@ -659,14 +694,97 @@ def train_fn(
             )
 
         eval_msg = (
-            f"rank {rank}: eval @ epoch {epoch} in {time.time() - eval_start_time:.2f}s: "
+            f"rank {rank}: val @ epoch {epoch} in {time.time() - eval_start_time:.2f}s: "
             f"NDCG@10 {ndcg_10:.4f}, NDCG@50 {ndcg_50:.4f}, HR@10 {hr_10:.4f}, HR@50 {hr_50:.4f}, MRR {mrr:.4f}"
         )
         logging.info(eval_msg)
         print(eval_msg, flush=True)
-        del eval_state, eval_dict_all
+        del val_dict_all
         torch.cuda.empty_cache()
         last_training_time = time.time()
+
+        # Early stopping (RPG-style): track best validation metric; the stop
+        # decision only uses full validation evals so partial-eval noise and
+        # subset bias cannot trigger or suppress a stop.
+        if is_full_eval(epoch):
+            val_metric_map = {
+                "ndcg@10": ndcg_10,
+                "ndcg@50": ndcg_50,
+                "hr@10": hr_10,
+                "hr@50": hr_50,
+                "mrr": mrr,
+            }
+            if early_stop_metric not in val_metric_map:
+                raise ValueError(
+                    f"Unknown early_stop_metric {early_stop_metric!r}; "
+                    f"expected one of {sorted(val_metric_map)}"
+                )
+            val_score = float(val_metric_map[early_stop_metric])
+            if val_score > best_val_score:
+                best_val_score = val_score
+                best_epoch = epoch
+                if rank == 0:
+                    torch.save(
+                        {
+                            "epoch": epoch,
+                            "batch_id": batch_id,
+                            f"val_{early_stop_metric}": val_score,
+                            "model_state_dict": model.module.state_dict(),
+                            "optimizer_state_dict": opt.state_dict(),
+                        },
+                        best_ckpt_path,
+                    )
+                    logging.info(
+                        f"New best val {early_stop_metric} {val_score:.4f} @ epoch {epoch}; saved {best_ckpt_path}"
+                    )
+            elif epoch - best_epoch >= early_stop_patience:
+                stop_msg = (
+                    f"rank {rank}: early stopping at epoch {epoch} "
+                    f"(best val {early_stop_metric} {best_val_score:.4f} @ epoch {best_epoch}, "
+                    f"patience {early_stop_patience})"
+                )
+                logging.info(stop_msg)
+                print(stop_msg, flush=True)
+                break
+
+    # Final test evaluation (last-item targets), once, with the best
+    # validation checkpoint restored. All ranks participate; the checkpoint
+    # was written by rank 0, so synchronize before reading it.
+    if world_size > 1:
+        dist.barrier()
+    if best_epoch >= 0 and os.path.exists(best_ckpt_path):
+        ckpt = torch.load(best_ckpt_path, map_location=f"cuda:{rank}")
+        model.module.load_state_dict(ckpt["model_state_dict"])
+        del ckpt
+        logging.info(f"rank {rank}: restored best epoch {best_epoch} for test eval")
+    else:
+        logging.warning(
+            f"rank {rank}: no best checkpoint found ({best_ckpt_path}); "
+            "evaluating test set with final weights"
+        )
+    model.eval()
+    test_start_time = time.time()
+    test_dict_all = run_ranked_eval(eval_data_loader, allow_partial=False)
+    test_msg = (
+        f"rank {rank}: test (best epoch {best_epoch}) in {time.time() - test_start_time:.2f}s: "
+        f"NDCG@10 {_avg(test_dict_all['ndcg@10'], world_size=world_size):.4f}, "
+        f"NDCG@50 {_avg(test_dict_all['ndcg@50'], world_size=world_size):.4f}, "
+        f"HR@10 {_avg(test_dict_all['hr@10'], world_size=world_size):.4f}, "
+        f"HR@50 {_avg(test_dict_all['hr@50'], world_size=world_size):.4f}, "
+        f"MRR {_avg(test_dict_all['mrr'], world_size=world_size):.4f}"
+    )
+    logging.info(test_msg)
+    print(test_msg, flush=True)
+    add_to_summary_writer(
+        writer,
+        batch_id=best_epoch if best_epoch >= 0 else epoch,
+        # pyrefly: ignore [bad-argument-type]
+        metrics=test_dict_all,
+        prefix="test_final",
+        world_size=world_size,
+    )
+    del test_dict_all
+    torch.cuda.empty_cache()
 
     if rank == 0:
         if writer is not None:
