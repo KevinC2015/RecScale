@@ -25,11 +25,17 @@ from generative_recommenders.research.data.preprocessor import get_common_prepro
 
 @dataclass
 class RecoDataset:
+    """Leave-two-out split: train drops the last 2 items per user, the
+    validation target is the second-to-last item, and the test target is the
+    last item. val_dataset drives early stopping; eval_dataset (test) is used
+    exactly once, after training."""
+
     max_sequence_length: int
     num_unique_items: int
     max_item_id: int
     all_item_ids: List[int]
     train_dataset: torch.utils.data.Dataset
+    val_dataset: torch.utils.data.Dataset
     eval_dataset: torch.utils.data.Dataset
 
 
@@ -50,6 +56,12 @@ def get_reco_dataset(
         train_dataset = DatasetV2(
             ratings_file=dp.output_format_csv(),
             padding_length=max_sequence_length + 1,  # target
+            ignore_last_n=2,
+            chronological=chronological,
+        )
+        val_dataset = DatasetV2(
+            ratings_file=dp.output_format_csv(),
+            padding_length=max_sequence_length + 1,  # target
             ignore_last_n=1,
             chronological=chronological,
         )
@@ -67,6 +79,13 @@ def get_reco_dataset(
     ):
         dp = get_common_preprocessors()[dataset_name]
         train_dataset = DatasetV2(
+            ratings_file=dp.output_format_csv(),
+            padding_length=max_sequence_length + 1,  # target
+            ignore_last_n=2,
+            shift_id_by=1,  # [0..n-1] -> [1..n]
+            chronological=chronological,
+        )
+        val_dataset = DatasetV2(
             ratings_file=dp.output_format_csv(),
             padding_length=max_sequence_length + 1,  # target
             ignore_last_n=1,
@@ -107,5 +126,6 @@ def get_reco_dataset(
         max_item_id=max_item_id,  # pyre-ignore [6]
         all_item_ids=all_item_ids,
         train_dataset=train_dataset,
+        val_dataset=val_dataset,
         eval_dataset=eval_dataset,
     )
