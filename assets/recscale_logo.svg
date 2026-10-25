@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="220" viewBox="0 0 760 220">
+  <defs>
+    <linearGradient id="loopGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#4F46E5"/>
+      <stop offset="100%" stop-color="#7C3AED"/>
+    </linearGradient>
+  </defs>
+
+  <!-- ===== Icon: loop arrow around a ranked list ===== -->
+  <g transform="translate(110,110)">
+    <!-- loop arrow: open circle with arrowhead, drawn clockwise -->
+    <path d="M 62.35 -36
+             A 72 72 0 1 0 62.35 36"
+          fill="none" stroke="url(#loopGrad)" stroke-width="17" stroke-linecap="round"/>
+    <!-- arrowhead at the open end, pointing up/clockwise -->
+    <path d="M 46 -58 L 78 -46 L 60 -16 Z" fill="#7C3AED"/>
+
+    <!-- ranked recommendation list inside the loop -->
+    <g>
+      <circle cx="-30" cy="-26" r="7" fill="#F59E0B"/>
+      <rect x="-16" y="-32" width="52" height="12" rx="6" fill="#111827"/>
+      <circle cx="-30" cy="0" r="7" fill="#CBD5E1"/>
+      <rect x="-16" y="-6" width="40" height="12" rx="6" fill="#374151" opacity="0.75"/>
+      <circle cx="-30" cy="26" r="7" fill="#CBD5E1"/>
+      <rect x="-16" y="20" width="28" height="12" rx="6" fill="#6B7280" opacity="0.6"/>
+    </g>
+  </g>
+
+  <!-- ===== Wordmark ===== -->
+  <g font-family="Helvetica, Arial, sans-serif" font-weight="700">
+    <text x="228" y="128" font-size="72">
+      <tspan fill="#4F46E5">Rec</tspan><tspan fill="#111827">Scale</tspan>
+    </text>
+    <text x="232" y="166" font-size="21" font-weight="400" fill="#6B7280"
+          letter-spacing="1.5">STACK LESS, LOOP MORE</text>
+  </g>
+</svg>
