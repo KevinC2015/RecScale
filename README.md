@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="./assets/recscale_logo.png" width="400"/>
+  <img src="./assets/recscale_logo.png" width="600"/>
 
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org/) [![PyTorch](https://img.shields.io/badge/PyTorch-2.9%2B-ee4c2c)](https://pytorch.org/) [![License](https://img.shields.io/badge/license-Apache--2.0-green)](./LICENSE) [![contributions welcome](https://img.shields.io/badge/contributions-welcome-brightgreen.svg?style=flat)](../../issues)
 
