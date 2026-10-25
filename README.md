@@ -1,14 +1,14 @@
 <div align="center">
-  <img src="./assets/looprec_logo.png" width="400"/>
+  <img src="./assets/recscale_logo.png" width="400"/>
 
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org/) [![PyTorch](https://img.shields.io/badge/PyTorch-2.9%2B-ee4c2c)](https://pytorch.org/) [![License](https://img.shields.io/badge/license-Apache--2.0-green)](./LICENSE) [![contributions welcome](https://img.shields.io/badge/contributions-welcome-brightgreen.svg?style=flat)](../../issues)
 
-  <h1>LoopRec: Stack Less, Loop More</h1>
+  <h1>Recscale: Stack Less, Loop More</h1>
   <h4>Rethinking Depth for Large-Scale Recommender Systems</h4>
 </div>
 
 ------
-LoopRec is a sequential recommender that achieves the effective depth of a deep model by repeatedly applying a small set of unique encoder blocks (*depth recurrence*). Each loop iteration has its own low-rank (LoRA) adapter, allowing the shared weights to specialize for each pass. The looping scheme is backbone-agnostic and is implemented here for two encoder backbones: **HSTU** and **Mamba-2**.
+Recscale is a sequential recommender that achieves the effective depth of a deep model by repeatedly applying a small set of unique encoder blocks (*depth recurrence*). Each loop iteration has its own low-rank (LoRA) adapter, allowing the shared weights to specialize for each pass. The looping scheme is backbone-agnostic and is implemented here for two encoder backbones: **HSTU** and **Mamba-2**.
 
 # Experiment Atlas
 
@@ -20,8 +20,8 @@ Validated on Python 3.12, and CUDA 12.x. Follow the steps in order:
 
 ```bash
 # 1. Fresh conda env
-conda create -n looprec python=3.12 -y
-conda activate looprec
+conda create -n recscale python=3.12 -y
+conda activate recscale
 
 # 2. Install PyTorch first, choosing the CUDA variant that matches your nvcc
 #    major version (nvcc --version). For CUDA 12.x:
