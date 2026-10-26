@@ -10,9 +10,7 @@
 ------
 RecScale is a sequential recommender that achieves the effective depth of a deep model by repeatedly applying a small set of unique encoder blocks (*depth recurrence*). Each loop iteration has its own low-rank (LoRA) adapter, allowing the shared weights to specialize for each pass. The looping scheme is backbone-agnostic and is implemented here for two encoder backbones: **HSTU** and **Mamba-2**.
 
-# Experiment Atlas
 
-Explore the fixed-depth parameter–performance comparisons and ablations in [the interactive experiment artifact](docs/experiments/README.md). Download [the standalone HTML](docs/experiments/experiment-atlas.html) to open it locally, or inspect [the results CSV](docs/experiments/results.csv).
 
 # 🛠️ Installation
 
